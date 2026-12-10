@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 FPS = 30
@@ -35,8 +35,8 @@ ATLAS = (
     (np.array(list(GLYPHS.values()))[:, :, None] >> np.arange(4, -1, -1)) & 1
 ).astype(np.uint8).repeat(2, axis=1).repeat(2, axis=2)
 PALETTE = np.array([
-    (27, 11, 12), (77, 24, 21), (153, 39, 26), (219, 67, 30),
-    (250, 112, 39), (255, 162, 69), (255, 211, 122), (255, 241, 195),
+    (30, 10, 12), (113, 26, 15), (198, 44, 16), (248, 82, 20),
+    (255, 133, 34), (255, 180, 63), (255, 219, 123), (255, 249, 217),
 ])
 
 
@@ -77,36 +77,42 @@ class Campfire:
 
     def flames(self, phase):
         x, y = self.x, self.y
-        z = np.maximum(y, 0)
-        broad = self.noise(x * 8 + 12, y * 19 - 32 * phase)
-        fine = self.noise(x * 21 - 7, y * 47 - 64 * phase + 7)
-        wave = TAU * (4 * phase - 1.5 * z)
-        lean = (0.05 * np.sin(TAU * phase) + 0.06 * np.sin(wave) + 0.19 * (broad - 0.5)) * z
-        flames = np.zeros_like(x)
-        for root, span, height, beat, shift in (
-            (-0.23, 0.18, 0.66, 4, 0.1),
-            (-0.09, 0.20, 1.06, 3, 0.6),
-            (0.10, 0.17, 0.89, 5, 0.3),
-            (0.24, 0.14, 0.57, 4, 0.8),
+        bed_height = -0.035 + 0.030 * np.sin(8 * x + 0.6) + 0.035 * x
+        z = np.maximum(y - bed_height, 0)
+        # Backtrace into the fuel bed; travel time grows more slowly as hot gas accelerates.
+        travel = 0.24 * np.log1p(1.8 * z)
+        advect = 32 * (travel - phase)
+        roll = self.noise(x * 6 + 9, advect)
+        eddy = self.noise(x * 15 - 7, 2 * advect + 5)
+        sway = 0.15 + 0.19 * np.sin(TAU * phase + 0.7)
+        bend = z * (sway + 0.92 * (roll - 0.5) + 0.36 * (eddy - 0.5))
+        source_x = (x - bend) / (1 + 0.24 * z)
+        fuel = np.zeros_like(x)
+        for root, width, strength, rhythm, offset in (
+            (-0.42, 0.082, 0.93, 6, 0.72),
+            (-0.25, 0.112, 1.28, 7, 0.08),
+            (-0.04, 0.090, 0.96, 5, 0.51),
+            (0.17, 0.133, 1.25, 6, 0.32),
+            (0.38, 0.084, 0.99, 6, 0.93),
         ):
-            height *= 1 + 0.14 * np.sin(TAU * (beat * phase + shift))
-            lift = z / height
-            twist = z * (0.12 * np.sin(wave + TAU * shift) - root * 0.4)
-            width = span * np.maximum(0.12, 1 - lift) ** 0.74
-            shape = 1 - np.abs(x - root - lean - twist) / width
-            shape += 1.02 * (broad - 0.42) + 0.48 * (fine - 0.5)
-            shape *= 1 - smooth(0.78, 1.05, lift)
-            flames = np.maximum(flames, np.clip(shape, 0, 1.1))
-        heat = flames * (1.13 - 0.57 * smooth(0.03, 1, z))
-        heat *= (0.62 + 0.37 * broad + 0.23 * fine) * smooth(-0.085, 0.02, y)
-        return heat, lean, fine
+            pulse = 0.63 + 0.37 * np.sin(TAU * (rhythm * (phase - travel) + offset))
+            fuel += strength * np.exp(-((source_x - root) / width) ** 2) * mix(1, pulse, smooth(-0.17, 0.35, z))
+        cooling = np.exp(-z * (1.44 + 0.51 * eddy))
+        fine = self.noise(source_x * 30 + 4, 3 * advect + 17)
+        oxygen = 0.65 + 0.48 * roll + 0.34 * eddy + 0.16 * fine
+        heat = fuel * cooling * oxygen * smooth(-0.033, 0.049, y - bed_height)
+        heat *= smooth(0.07, 0.24, heat)
+        smoke = np.exp(-((source_x - 0.03) / (0.32 + 0.14 * z)) ** 2)
+        smoke *= smooth(0.42, 0.95, z) * (1 - smooth(0.92, 1.65, z)) * roll * eddy
+        tilt = -np.gradient(bend, axis=0) * self.scale
+        return heat, tilt, fine, smoke
 
-    def logs(self, glyph, ink, heat, phase):
+    def logs(self, glyph, ink, heat, light, phase):
         x, y = self.x, self.y
         for cx, cy, angle, length, radius in (
-            (0.08, -0.028, 0.19, 0.39, 0.043),
-            (-0.09, -0.079, 0.33, 0.42, 0.058),
-            (0.07, -0.095, -0.265, 0.46, 0.065),
+            (0.05, -0.070, 0.16, 0.56, 0.044),
+            (-0.09, -0.094, 0.29, 0.51, 0.063),
+            (0.09, -0.137, -0.24, 0.54, 0.072),
         ):
             u = (x - cx) * math.cos(angle) + (y - cy) * math.sin(angle)
             v = -(x - cx) * math.sin(angle) + (y - cy) * math.cos(angle)
@@ -114,13 +120,14 @@ class Campfire:
             shape = (v / radius) ** 2 + cap ** 2 < 1
             bark = self.noise(u * 13, v * 102 + cy * 100)
             edge = smooth(-0.05, radius, v)
-            char = np.exp(-(u / 0.23) ** 2)
-            glow = char * smooth(0.49, 0.86, bark) * (0.8 + 0.2 * np.sin(TAU * phase * 7 + u * 23))
+            char = np.exp(-(u / 0.37) ** 2)
+            fissure = 1 - smooth(0.04, 0.19, np.abs(bark - 0.52))
+            glow = char * fissure * smooth(-radius, radius, v) * (0.82 + 0.18 * np.sin(TAU * phase * 7 + u * 23))
             cut = (u > length - 0.06) | (u < 0.055 - length)
-            log_ink = np.array([52, 27, 23]) + (bark * 0.55 + edge * 0.45)[..., None] * [82, 45, 25]
-            log_ink += glow[..., None] * [146, 46, 15]
+            log_ink = np.array([27, 21, 21]) + (bark * 0.55 + edge * 0.45)[..., None] * [65, 40, 25]
+            log_ink += light[..., None] * [56, 25, 8] + glow[..., None] * [147, 51, 12]
             log_ink += cut[..., None] * [37, 20, 10]
-            log_glyph = np.where(cut, 6, np.where(bark > 0.59, 5, 3))
+            log_glyph = np.where(cut, 6, np.where(glow > 0.25, 4, np.where(bark > 0.59, 5, 3)))
             visible = shape & ((heat < 0.28) | (y < -0.035))
             glyph[visible], ink[visible] = log_glyph[visible], log_ink[visible]
 
@@ -145,33 +152,34 @@ class Campfire:
     def frame(self, index):
         phase = (index % FRAMES) / FRAMES
         x, y = self.x, self.y
-        heat, lean, fine = self.flames(phase)
-        bed = np.exp(-((x / 0.38) ** 2 + ((y + 0.115) / 0.078) ** 2))
-        ash = np.exp(-((x / 0.63) ** 2 + ((y + 0.165) / 0.105) ** 2))
+        heat, tilt, fine, smoke = self.flames(phase)
+        bed = np.exp(-((x / 0.49) ** 4 + ((y + 0.125) / 0.067) ** 2))
+        ash = np.exp(-((x / 0.72) ** 2 + ((y + 0.205) / 0.093) ** 2))
         coal = self.noise(x * 51, y * 36) ** 1.9
         coal *= 0.86 + 0.14 * np.sin(TAU * (5 * phase + fine))
         heat = np.maximum(heat, bed * (0.15 + 0.64 * coal))
-        smoke = np.exp(-((x - 0.13 * y - lean) / (0.17 + 0.15 * np.maximum(y, 0))) ** 2)
-        smoke *= smooth(0.54, 0.91, y) * (1 - smooth(0.96, 1.58, y)) * fine ** 2
-        glyph = np.clip(np.floor(heat * 10 + 0.8 * self.grain + 0.75), 0, len(RAMP) - 1).astype(int)
-        strand = (heat > 0.13) & (heat < 0.60) & (y > 0.10) & (self.grain > 0.56)
-        tilt = self.noise(x * 10, y * 19 - 32 * phase + 3) + 0.40 * lean
-        glyph[strand] = np.where(tilt < 0.37, 12, np.where(tilt > 0.63, 10, 11))[strand]
-        v = np.clip(heat * 8.0, 0, len(PALETTE) - 1.001)
+        glyph = np.clip(np.floor(heat * 9 + 1.05 * self.grain), 0, len(RAMP) - 1).astype(int)
+        edge = (heat < 0.15) & (self.grain > smooth(0.03, 0.15, heat))
+        glyph[edge] = 0
+        strand = (heat > 0.105) & (heat < 0.48) & (y > 0.035) & (self.grain > 0.39) & ~edge
+        glyph[strand] = np.where(tilt < -0.24, 12, np.where(tilt > 0.24, 10, 11))[strand]
+        v = np.clip(heat * 6.9, 0, len(PALETTE) - 1.001)
         step = v.astype(int)
         ink = mix(PALETTE[step], PALETTE[step + 1], (v - step)[..., None])
         ground = (ash * (0.3 + 0.7 * self.grain) > 0.18) & (heat < 0.105)
-        haze = (smoke > 0.23) & (self.grain > 0.66) & (heat < 0.08)
+        haze = (smoke > 0.16) & (self.grain > 0.65) & (heat < 0.08)
+        light = np.asarray(Image.fromarray((np.clip(heat, 0, 1) * 255).astype(np.uint8))
+                           .filter(ImageFilter.GaussianBlur(self.scale * 0.13))) / 255
         glyph[ground] = np.where(self.grain[ground] > 0.8, 3, 1)
-        ink[ground] = np.array([39, 23, 21]) + ash[ground, None] * [45, 22, 11]
+        ink[ground] = np.array([30, 23, 22]) + ash[ground, None] * [22, 11, 6] + light[ground, None] * [125, 62, 19]
         glyph[haze] = 1
-        ink[haze] = np.array([28, 25, 26]) + smoke[haze, None] * [29, 17, 13]
-        self.logs(glyph, ink, heat, phase)
+        ink[haze] = np.array([20, 20, 23]) + smoke[haze, None] * [49, 43, 42]
+        self.logs(glyph, ink, heat, light, phase)
         self.sparks(phase, glyph, ink)
 
-        halo = np.exp(-((x / 0.66) ** 2 + ((y - 0.11) / 0.50) ** 2))
-        halo *= 0.91 + 0.09 * math.sin(TAU * phase * 3)
-        paper = np.array([8, 8, 11]) + halo[..., None] * [15, 5, 1]
+        halo = np.exp(-((x / 0.81) ** 2 + ((y - 0.06) / 0.53) ** 2))
+        halo *= 0.85 + 0.15 * math.sin(TAU * phase * 3)
+        paper = np.array([7, 7, 10]) + halo[..., None] * [13, 5, 2] + light[..., None] * [48, 19, 5]
         dim = np.clip(ink - paper, 0, 255).astype(np.uint8)
         cells = paper.astype(np.uint8)[:, :, None, None] + ATLAS[glyph][..., None] * dim[:, :, None, None]
         pixels = cells.transpose(0, 2, 1, 3, 4).reshape(self.rows * CELL_H, self.cols * CELL_W, 3)
