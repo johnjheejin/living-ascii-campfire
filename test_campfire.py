@@ -3,28 +3,19 @@ import unittest
 import numpy as np
 
 from campfire import Campfire, FRAMES, SIZES
-from fire_sim import OVERLAP, loop_heat, simulate
 
 
 class LoopTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.sequence = simulate(FRAMES)
-
-    def test_overlap_bridges_simulation_tail_to_head(self):
-        sequence = self.sequence
-        np.testing.assert_array_equal(loop_heat(sequence, 0), sequence[FRAMES])
-        np.testing.assert_array_equal(loop_heat(sequence, FRAMES), sequence[FRAMES])
-        np.testing.assert_array_equal(loop_heat(sequence, OVERLAP), sequence[OVERLAP])
-        mid = OVERLAP // 2
-        np.testing.assert_allclose(loop_heat(sequence, mid), (sequence[mid] + sequence[FRAMES + mid]) / 2,
-                                   atol=np.finfo(sequence.dtype).tiny)
-        self.assertGreater(np.abs(sequence[0] - sequence[FRAMES]).sum(), 0)
+    def test_scene_is_periodic_without_frame_wrapping(self):
+        clearing = Campfire("desktop").clearing
+        phase = .371
+        for start, repeated in zip(clearing.colors(phase), clearing.colors(phase + 1)):
+            np.testing.assert_allclose(start, repeated, rtol=0, atol=1e-10)
 
     def test_wrapped_frames_match_and_loop_is_animated(self):
         for layout, (width, height) in SIZES.items():
             with self.subTest(layout=layout):
-                scene = Campfire(layout, self.sequence)
+                scene = Campfire(layout)
                 first = scene.frame(0)
                 last = scene.frame(FRAMES - 1)
                 wrapped = scene.frame(FRAMES)
