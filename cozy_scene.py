@@ -59,6 +59,7 @@ class Clearing:
         cut = np.hypot(x - moon_x - .079, y - moon_y - .046)
         self.paint(sky, [213, 230, 245], (1 - smooth(.135, .164, r)) * smooth(.127, .151, cut))
 
+        self.trees = np.zeros_like(x)
         for layer, tint in [(0, [41, 45, 68]), (1, [26, 36, 54]), (2, [15, 29, 40])]:
             spacing = [.18, .28, .48][layer]
             floor = [.02, -.15, -.32][layer]
@@ -77,11 +78,13 @@ class Clearing:
                 trunk = (dx < .012 + layer * .007) * (z > -.09) * (z < .41)
                 tree_mask = np.maximum(tree_mask, np.maximum(pine, trunk))
             self.paint(sky, tint, tree_mask)
+            self.trees = np.maximum(self.trees, tree_mask)
 
         bank = -.30 + .029 * np.sin(4 * x) + .018 * np.cos(9 * x + 1)
         ground = mix([23, 28, 41], [41, 37, 47], smooth(-1.04, -.29, y))
         ground += (self.grain[..., None] - .5) * [14, 13, 14]
         self.paint(sky, ground, 1 - smooth(bank - .045, bank + .025, y))
+        self.trees *= smooth(bank - .045, bank + .025, y)
         return sky
 
     def teardrop(self, cx, base, width, height, bend):

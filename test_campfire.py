@@ -1,11 +1,33 @@
+import json
+from pathlib import Path
 import unittest
 
 import numpy as np
+from PIL import Image
 
 from campfire import Campfire, FRAMES, SIZES
 
 
 class LoopTest(unittest.TestCase):
+    def test_browser_assets_match_renderer_grid(self):
+        root = Path(__file__).resolve().parent / "web"
+        metadata = json.loads((root / "scene.json").read_text(encoding="utf-8"))
+        self.assertEqual(metadata["frames"], FRAMES)
+        for layout, cols in [("phone", 54), ("desktop", 120)]:
+            with self.subTest(layout=layout):
+                scene = Campfire(layout)
+                self.assertEqual(scene.cols, cols)
+                self.assertEqual(metadata["layouts"][layout]["cols"], cols)
+                with Image.open(root / f"{layout}.png") as image:
+                    pixels = np.asarray(image)
+                for index in (0, 105, FRAMES - 1):
+                    row, col = divmod(index, metadata["tiles"])
+                    top, left = row * scene.rows, col * cols * 2
+                    tile = pixels[top:top + scene.rows, left:left + cols * 2]
+                    glyph, ink = scene.grid(index)
+                    np.testing.assert_array_equal(tile[:, cols:, 0], glyph)
+                    np.testing.assert_array_equal(tile[:, :cols], np.where(glyph[..., None], ink, 0))
+
     def test_scene_is_periodic_without_frame_wrapping(self):
         clearing = Campfire("desktop").clearing
         phase = .371

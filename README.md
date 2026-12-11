@@ -24,8 +24,22 @@ repeat. To render a single PNG instead, use e.g. `python campfire.py phone --sti
 Add `--raw` to export the illustrated scene before the ASCII pass.
 Run `python -m unittest` to check the seam.
 
+## Interactive campfire
+
+Serve the static `web/` folder and open <http://localhost:8080/>:
+
+```sh
+python3 -m http.server 8080 --directory web
+```
+
+Tap, click, or press Enter on the canvas to stoke the fire. The flame flares
+and throws sparks, then settles back into the loop. No browser dependencies
+are required. To regenerate the browser's glyph sheets after changing the
+renderer, run `python campfire.py phone --web`.
+
 Smoothly joined, swaying teardrops form the three flame layers. Their colour
-and brightness determine the 5×7 bitmap glyphs; upright strokes trace the edges.
+and brightness determine the 5×7 bitmap glyphs on a sparse, dark grid; upright
+strokes trace the edges. The phone uses 54 columns and the desktop uses 120.
 Flame sway, smoke, and light use whole-number harmonics over the loop, and
 embers and flame droplets fade out before repeating their paths.
 The frame at 8 seconds is the frame at 0 seconds, so the MP4 includes only frames
