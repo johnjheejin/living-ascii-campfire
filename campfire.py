@@ -161,7 +161,7 @@ def main():
 
 def export_web(path):
     tiles = 8
-    metadata = {"fps": FPS, "frames": FRAMES, "tiles": tiles, "glyphs": list(GLYPHS.values()), "layouts": {}}
+    metadata = {"fps": FPS, "frames": FRAMES, "tiles": tiles, "glyphs": list(GLYPHS.items()), "layouts": {}}
     for layout in SIZES:
         scene = Campfire(layout)
         cols, rows = scene.cols, scene.rows

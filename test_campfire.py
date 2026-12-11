@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from campfire import Campfire, FRAMES, SIZES
+from campfire import Campfire, FRAMES, GLYPHS, SIZES
 
 
 class LoopTest(unittest.TestCase):
@@ -13,6 +13,7 @@ class LoopTest(unittest.TestCase):
         root = Path(__file__).resolve().parent / "web"
         metadata = json.loads((root / "scene.json").read_text(encoding="utf-8"))
         self.assertEqual(metadata["frames"], FRAMES)
+        self.assertEqual(metadata["glyphs"], [[char, list(shape)] for char, shape in GLYPHS.items()])
         for layout, cols in [("phone", 54), ("desktop", 120)]:
             with self.subTest(layout=layout):
                 scene = Campfire(layout)
