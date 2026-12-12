@@ -1,3 +1,5 @@
+import {clamp, ease, pressLevel, releaseLevel, tonguePop} from "./stoke.mjs";
+
 const button = document.querySelector("#campfire");
 const canvas = button.querySelector("canvas");
 const hint = document.querySelector("#hint");
@@ -5,16 +7,16 @@ const ctx = canvas.getContext("2d");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const assets = new Map();
 const sparks = [];
-const pokes = [];
 const start = performance.now();
 const sparkColors = ["#fff3ad", "#ffaf49", "#f47132", "#bf4937"];
 const sparkChars = ["*", "+", "'", "."];
-const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
-let scene, currentLayout, tip, glyphs, glyphIds;
+const random = (lo, hi) => lo + Math.random() * (hi - lo);
+let scene, currentLayout, tips = [], glyphs, glyphIds;
+let held, released, coal;
 
-function ease(lo, hi, x) {
-  const t = clamp((x - lo) / (hi - lo), 0, 1);
-  return t * t * (3 - 2 * t);
+function fireLevel(now) {
+  if (held) return pressLevel(held.from, now - held.since);
+  return released ? releaseLevel(released.from, now - released.since) : 0;
 }
 
 async function readSheet(layout) {
@@ -52,8 +54,8 @@ async function resize() {
     canvas.width = scene.width;
     canvas.height = scene.height;
     sparks.length = 0;
-    pokes.length = 0;
-    tip = null;
+    held = released = coal = null;
+    tips = [];
     fit();
   } catch {
     hint.textContent = "Could not load the campfire.";
@@ -80,26 +82,21 @@ function draw(now) {
   const {width, height, cols, rows, cellW, cellH, base, pixels, stride} = scene;
   const frame = motion.matches ? 0 : Math.floor((now - start) * metadata.fps / 1000) % metadata.frames;
   const tile = Math.floor(frame / metadata.tiles) * rows * stride + (frame % metadata.tiles) * cols * 8;
-  let flare = 0, sway = 0;
-  for (let i = pokes.length - 1; i >= 0; i--) {
-    const age = (now - pokes[i].birth) / 1000;
-    if (age >= 1.5) {
-      pokes.splice(i, 1);
-      continue;
-    }
-    const energy = ease(0, .10, age) * (1 - ease(.19, 1.5, age));
-    flare += energy;
-    sway += energy * pokes[i].lean;
+  const flare = fireLevel(now);
+  if (held && now >= held.nextBurst) {
+    burst(now);
+    held.nextBurst = now + random(105, 260);
   }
-  flare = Math.min(1.55, flare);
   const radius = width * (currentLayout === "phone" ? .27 : .17);
   const baseRow = Math.floor(base / cellH);
   const center = (cols - 1) / 2;
   const radiusCols = radius / cellW;
   const flameRows = radius * 1.72 / cellH;
   const stretch = motion.matches ? 0 : flare;
-  const widthScale = 1 + .19 * stretch;
-  const heightScale = 1 + .36 * stretch;
+  const widthScale = 1 + .25 * stretch;
+  const stillHeight = 1 + .23 * stretch;
+  const pops = stretch && held ? [0, 1, 2].map(i => tonguePop(now, i)) : released?.pops ?? [0, 0, 0];
+  const sway = (held ?? released)?.lean ?? 0;
   const bg = ctx.createRadialGradient(width / 2, base - radius * .28, 0, width / 2, base - radius * .28, radius * 1.6);
   bg.addColorStop(0, "#120d12");
   bg.addColorStop(1, "#050811");
@@ -109,17 +106,21 @@ function draw(now) {
   const isFire = (col, row, offset) => row < baseRow && baseRow - row < flameRows &&
     Math.abs(col - center) < radiusCols && pixels[offset + cols * 4] &&
     pixels[offset] > 174 && pixels[offset] > pixels[offset + 2] + 42;
-  let nextTip = null;
+  const nextTips = [null, null, null];
   for (let row = 0; row < rows; row++) {
     const reach = (baseRow - row) / flameRows;
-    const sourceRow = Math.round(baseRow - (baseRow - row) / heightScale);
     const bend = clamp(sway, -1, 1) * radiusCols * .09 * reach;
     for (let col = 0; col < cols; col++) {
       let offset = offsetAt(col, row);
       const originalFlame = isFire(col, row, offset);
       let fire = originalFlame;
-      if (stretch && reach > 0 && reach < heightScale && Math.abs(col - center) < radiusCols * 1.55) {
-        const sourceCol = Math.round(center + (col - center - bend) / widthScale);
+      const lateral = (col - center) / radiusCols;
+      if (stretch && reach > 0 && reach < 1 + .53 * stretch && Math.abs(lateral) < 1.55) {
+        const side = ease(.13, .66, Math.abs(lateral));
+        const pop = pops[1] * (1 - side) + pops[lateral < 0 ? 0 : 2] * side;
+        const heightScale = stillHeight + .30 * stretch * pop;
+        const sourceRow = Math.round(baseRow - (baseRow - row) / heightScale);
+        const sourceCol = Math.round(center + (col - center - bend * stretch) / widthScale);
         const source = offsetAt(sourceCol, sourceRow);
         fire = isFire(sourceCol, sourceRow, source);
         if (fire) offset = source;
@@ -128,9 +129,11 @@ function draw(now) {
       let id = pixels[offset + cols * 4];
       if (!id) continue;
       let r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
-      if (fire && Math.abs(col - center) < radiusCols * .64 && g > 107) {
-        if (!nextTip) nextTip = {row, first: col, last: col};
-        else if (nextTip.row === row) nextTip.last = col;
+      if (fire && Math.abs(lateral) < 1.25 && g > 107) {
+        const tongue = lateral < -.31 ? 0 : lateral > .31 ? 2 : 1;
+        const tip = nextTips[tongue];
+        if (!tip) nextTips[tongue] = {row, first: col, last: col};
+        else if (tip.row === row) tip.last = col;
       }
       if (fire && flare) {
         const hot = ease(115, 219, g);
@@ -146,7 +149,16 @@ function draw(now) {
       drawGlyph(id, col, row);
     }
   }
-  tip = nextTip ? {col: (nextTip.first + nextTip.last) / 2, row: nextTip.row} : null;
+  tips = nextTips.filter(Boolean).map(({row, first, last}) => ({row, col: (first + last) / 2}));
+  if (coal) {
+    const age = now - coal.birth;
+    if (age >= 128) coal = null;
+    else {
+      ctx.fillStyle = age < 50 ? "#ffe39c" : "#ff8b39";
+      ctx.globalAlpha = 1 - ease(48, 128, age);
+      drawGlyph(glyphIds[age < 50 ? "*" : "+"], coal.col, coal.row);
+    }
+  }
   for (let i = 0; i < sparks.length;) {
     const spark = sparks[i];
     const t = (now - spark.birth) / 1000;
@@ -169,33 +181,79 @@ function draw(now) {
   ctx.globalAlpha = 1;
 }
 
-button.addEventListener("click", (event) => {
-  if (!scene) return;
-  const {width, height, cols, base, cellW, cellH} = scene;
-  const box = canvas.getBoundingClientRect();
-  const tap = event.detail && box.width && box.height ? {
-    col: (event.clientX - box.left) * width / box.width / cellW,
-    row: (event.clientY - box.top) * height / box.height / cellH,
-  } : null;
-  const origin = tip ?? {col: cols / 2, row: base / cellH - 13};
-  const near = tap && Math.abs(tap.col - cols / 2) < cols * .14 &&
-    tap.row > origin.row - 2 && tap.row < base / cellH + 1;
-  const lean = near ? clamp((tap.col - cols / 2) / (cols * .13), -1, 1) : 0;
-  const birth = performance.now();
-  pokes.push({birth, lean});
-  if (pokes.length > 8) pokes.shift();
-  for (let i = 0; i < (near ? 21 : 16); i++) {
-    const from = i < 16 ? origin : tap;
+function burst(now, first = false) {
+  const {cols, base, cellH} = scene;
+  const center = (cols - 1) / 2;
+  const baseRow = base / cellH;
+  const from = tips[Math.floor(Math.random() * tips.length)] ?? {col: center, row: baseRow - 13};
+  const count = first ? 7 : Math.floor(random(3, 8));
+  const spread = Math.sign(from.col - center) || (Math.random() < .5 ? -1 : 1);
+  const side = first || Math.random() < .58;
+  for (let i = 0; i < count; i++) {
+    const tip = first && held.near && i < 2 ? held.near : from;
     sparks.push({
-      birth: birth + Math.random() * 145, life: .56 + Math.random() * .71,
-      col: from.col + (Math.random() - .5) * 4.5,
-      row: from.row - Math.random() * 2.8,
-      drift: (Math.random() - .5) * 13 + lean * 2,
-      rise: 5 + Math.random() * 14,
-      phase: Math.random() * Math.PI * 2,
+      birth: now + random(0, 48), life: random(.46, .95),
+      col: tip.col + random(-1.4, 1.4),
+      row: tip.row + (side ? random(0, 3) : random(-1, 1)),
+      drift: side ? spread * random(4, 13) + random(-3, 3) : random(-5, 5),
+      rise: side ? random(3, 11) : random(8, 17),
+      phase: random(0, Math.PI * 2),
     });
   }
   if (sparks.length > 85) sparks.splice(0, sparks.length - 85);
+  if (first || Math.random() < .35) {
+    coal = {birth: now, col: Math.round(center + random(-.09, .09) * cols),
+      row: Math.round(baseRow + random(1, 3))};
+  }
+}
+
+function beginHold(control, event) {
+  if (!scene || held) return;
+  const {width, height, cols, base, cellW, cellH} = scene;
+  const box = canvas.getBoundingClientRect();
+  const tap = event && box.width && box.height ? {
+    col: (event.clientX - box.left) * width / box.width / cellW,
+    row: (event.clientY - box.top) * height / box.height / cellH,
+  } : null;
+  const nearestTip = tips.length ? Math.min(...tips.map(tip => tip.row)) : base / cellH - 13;
+  const near = tap && Math.abs(tap.col - cols / 2) < cols * .14 &&
+    tap.row > nearestTip - 2 && tap.row < base / cellH + 1 ? tap : null;
+  const now = performance.now();
+  held = {control, since: now, from: fireLevel(now), nextBurst: now + random(95, 165), near,
+    lean: near ? clamp((near.col - cols / 2) / (cols * .13), -1, 1) : 0};
+  released = null;
+  burst(now, true);
+}
+
+function endHold(control, cancelled = false) {
+  if (!held || (control != null && control !== held.control)) return;
+  const now = performance.now();
+  released = {since: now, from: Math.max(cancelled ? 0 : .33, fireLevel(now)), lean: held.lean,
+    pops: [0, 1, 2].map(i => tonguePop(now, i))};
+  held = null;
+}
+
+button.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || !event.isPrimary) return;
+  beginHold(event.pointerId, event);
+});
+window.addEventListener("pointerup", (event) => endHold(event.pointerId));
+window.addEventListener("pointercancel", (event) => endHold(event.pointerId, true));
+button.addEventListener("pointerleave", (event) => endHold(event.pointerId, true));
+button.addEventListener("contextmenu", (event) => event.preventDefault());
+window.addEventListener("blur", () => endHold(null, true));
+button.addEventListener("keydown", (event) => {
+  if (![" ", "Enter"].includes(event.key)) return;
+  event.preventDefault();
+  if (!event.repeat) beginHold(event.key);
+});
+button.addEventListener("keyup", (event) => {
+  if (![" ", "Enter"].includes(event.key)) return;
+  event.preventDefault();
+  endHold(event.key);
+});
+button.addEventListener("blur", () => {
+  if (typeof held?.control === "string") endHold(held.control, true);
 });
 
 let metadata;

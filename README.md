@@ -32,8 +32,9 @@ Serve the static `web/` folder and open <http://localhost:8080/>:
 python3 -m http.server 8080 --directory web
 ```
 
-Tap, click, or press Enter on the canvas to stoke the fire. The flame flares
-and throws sparks, then settles back into the loop. No browser dependencies
+Press and hold the campfire (or hold Enter or Space with it focused) to make
+it crackle and throw bursts of sparks. Release to let it settle; a quick tap
+still gives a small crackle. No browser dependencies
 are required. To regenerate the browser's glyph sheets after changing the
 renderer, run `python campfire.py phone --web`.
 
