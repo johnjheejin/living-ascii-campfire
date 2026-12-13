@@ -22,8 +22,9 @@ def union(a, b, radius):
 
 
 class Clearing:
-    def __init__(self, x, y, rng):
+    def __init__(self, x, y, rng, sky_grid=None):
         self.x, self.y = x, y
+        self.sky_grid = (x, y) if sky_grid is None else sky_grid
         self.rng = rng
         self.grain = rng.random(x.shape)
         self.sky = self.night()
@@ -41,7 +42,7 @@ class Clearing:
         canvas[:] = mix(canvas, color, opacity)
 
     def night(self):
-        x, y = self.x, self.y
+        x, y = self.sky_grid
         sky = mix([61, 48, 85], [13, 22, 47], smooth(.18, 2.25, y))
         moon_x = min(x.max() * .58, 1.47)
         moon_y = y.max() * .73

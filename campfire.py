@@ -15,6 +15,7 @@ SECONDS = 8
 FRAMES = FPS * SECONDS
 SIZES = {"phone": (1290, 2796), "desktop": (1920, 1080)}
 CELLS = {"phone": (24, 32, 3), "desktop": (16, 22, 2)}
+COMPOSITION = {"phone": (.5, .715, 500), "desktop": (.46, .765, 168)}
 
 # 5×7 bitmaps adapted from living-ascii, with upright flame-edge marks.
 GLYPHS = {
@@ -44,13 +45,18 @@ class Campfire:
         self.cell_w, self.cell_h, dot = CELLS[layout]
         self.cols = math.ceil(self.width / self.cell_w)
         self.rows = math.ceil(self.height / self.cell_h)
-        scale = 500 if layout == "phone" else 385
-        base = self.height * (.715 if layout == "phone" else .745)
+        anchor, base, self.scale = COMPOSITION[layout]
+        self.center = self.cols * self.cell_w * anchor
+        self.base = self.height * base
         x, y = np.meshgrid(
-            (np.arange(self.cols) + .5 - self.cols / 2) * self.cell_w / scale,
-            (base - (np.arange(self.rows) + .5) * self.cell_h) / scale,
+            ((np.arange(self.cols) + .5) * self.cell_w - self.center) / self.scale,
+            (self.base - (np.arange(self.rows) + .5) * self.cell_h) / self.scale,
         )
-        self.clearing = Clearing(x, y, np.random.default_rng(37))
+        sky_grid = None if layout == "phone" else np.meshgrid(
+            ((np.arange(self.cols) + .5) * self.cell_w - self.width / 2) / 385,
+            (self.base - 45 - (np.arange(self.rows) + .5) * self.cell_h) / 385,
+        )
+        self.clearing = Clearing(x, y, np.random.default_rng(37), sky_grid)
         mask = ((np.array(list(GLYPHS.values()))[:, :, None] >> np.arange(4, -1, -1)) & 1).astype(bool)
         mask = mask.repeat(dot, axis=1).repeat(dot, axis=2)
         pad_y, pad_x = (self.cell_h - 7 * dot) // 2, (self.cell_w - 5 * dot) // 2
@@ -70,8 +76,9 @@ class Campfire:
         trees = self.clearing.trees > .43
         glyph[trees & (grain > .25)] = GLYPH_IDS[":"]
         glyph[trees & (grain > .77)] = GLYPH_IDS["^"]
-        stars = (sky[..., 0] > 75) & (y > .48)
-        moon = stars & (np.hypot(x - min(x.max() * .58, 1.47), y - y.max() * .73) < .19)
+        sky_x, sky_y = self.clearing.sky_grid
+        stars = (sky[..., 0] > 75) & (sky_y > .48)
+        moon = stars & (np.hypot(sky_x - min(sky_x.max() * .58, 1.47), sky_y - sky_y.max() * .73) < .19)
         glyph[stars] = np.where(brightness[stars] > 131, GLYPH_IDS["*"], GLYPH_IDS["."])
         glyph[moon] = GLYPH_IDS["o"]
         ground = (y < -.27) & (grain > .77)
@@ -173,7 +180,8 @@ def export_web(path):
             pixels[top:top + rows, left + cols:left + 2 * cols, 0] = glyph
         Image.fromarray(pixels).save(path / f"{layout}.png", optimize=True)
         metadata["layouts"][layout] = dict(cols=cols, rows=rows, cellW=scene.cell_w, cellH=scene.cell_h,
-                                           width=scene.width, height=scene.height, dot=CELLS[layout][2])
+                                           width=scene.width, height=scene.height, dot=CELLS[layout][2],
+                                           center=scene.center, base=scene.base, scale=scene.scale)
     (path / "scene.json").write_text(json.dumps(metadata) + "\n", encoding="utf-8")
 
 

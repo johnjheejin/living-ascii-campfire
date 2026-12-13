@@ -11,7 +11,7 @@ const start = performance.now();
 const sparkColors = ["#fff3ad", "#ffaf49", "#f47132", "#bf4937"];
 const sparkChars = ["*", "+", "'", "."];
 const random = (lo, hi) => lo + Math.random() * (hi - lo);
-let scene, currentLayout, tips = [], glyphs, glyphIds;
+let scene, requestedLayout, tips = [], glyphs, glyphIds;
 let held, released, coal;
 
 function fireLevel(now) {
@@ -22,7 +22,7 @@ function fireLevel(now) {
 
 async function readSheet(layout) {
   const image = new Image();
-  image.src = new URL(`./${layout}.png`, import.meta.url);
+  image.src = new URL(`./${layout}.png${layout === "desktop" ? "?v=2" : ""}`, import.meta.url);
   await image.decode();
   const data = document.createElement("canvas");
   data.width = image.width;
@@ -38,20 +38,19 @@ function fit() {
   const scale = Math.min(button.clientWidth / width, button.clientHeight / height);
   canvas.style.width = `${Math.floor(width * scale)}px`;
   canvas.style.height = `${Math.floor(height * scale)}px`;
+  canvas.style.top = scene.desktop ? `${(button.clientHeight - height * scale) * (scene.base / height - .5)}px` : "";
 }
 
 async function resize() {
-  const layout = button.clientHeight > button.clientWidth ? "phone" : "desktop";
-  if (layout === currentLayout) {
-    fit();
-    return;
-  }
-  currentLayout = layout;
+  const layout = button.clientWidth / button.clientHeight >= 1.2 ? "desktop" : "phone";
+  fit();
+  if (layout === requestedLayout) return;
+  requestedLayout = layout;
   try {
     if (!assets.has(layout)) assets.set(layout, readSheet(layout));
     const sheet = await assets.get(layout);
-    if (layout !== currentLayout) return;
-    scene = {...metadata.layouts[layout], ...sheet, base: metadata.layouts[layout].height * (layout === "phone" ? .715 : .745)};
+    if (layout !== requestedLayout) return;
+    scene = {...metadata.layouts[layout], ...sheet, desktop: layout === "desktop"};
     canvas.width = scene.width;
     canvas.height = scene.height;
     sparks.length = 0;
@@ -80,7 +79,7 @@ function drawGlyph(id, col, row) {
 function draw(now) {
   requestAnimationFrame(draw);
   if (!scene) return;
-  const {width, height, cols, rows, cellW, cellH, base, pixels, stride} = scene;
+  const {width, height, cols, rows, cellW, cellH, base, desktop, pixels, stride} = scene;
   const frame = motion.matches ? 0 : Math.floor((now - start) * metadata.fps / 1000) % metadata.frames;
   const tile = Math.floor(frame / metadata.tiles) * rows * stride + (frame % metadata.tiles) * cols * 8;
   const spring = fireLevel(now);
@@ -89,9 +88,9 @@ function draw(now) {
     burst(now);
     held.nextBurst = now + random(105, 260);
   }
-  const radius = width * (currentLayout === "phone" ? .27 : .17);
+  const radius = desktop ? scene.scale * .95 : width * .27;
   const baseRow = Math.floor(base / cellH);
-  const center = (cols - 1) / 2;
+  const center = scene.center / cellW - .5;
   const radiusCols = radius / cellW;
   const flameRows = radius * 1.72 / cellH;
   const stretch = motion.matches ? 0 : flare;
@@ -100,7 +99,8 @@ function draw(now) {
   const deform = widthScale !== 1 || stillHeight !== 1;
   const pops = stretch && held ? [0, 1, 2].map(i => tonguePop(now, i)) : released?.pops ?? [0, 0, 0];
   const sway = (held ?? released)?.lean ?? 0;
-  const bg = ctx.createRadialGradient(width / 2, base - radius * .28, 0, width / 2, base - radius * .28, radius * 1.6);
+  const glowX = desktop ? scene.center : width / 2;
+  const bg = ctx.createRadialGradient(glowX, base - radius * .28, 0, glowX, base - radius * .28, radius * 1.6);
   bg.addColorStop(0, "#120d12");
   bg.addColorStop(1, "#050811");
   ctx.fillStyle = bg;
@@ -122,7 +122,8 @@ function draw(now) {
           Math.abs(lateral) < Math.max(1, widthScale) + .12) {
         const side = ease(.13, .66, Math.abs(lateral));
         const pop = pops[1] * (1 - side) + pops[lateral < 0 ? 0 : 2] * side;
-        const heightScale = stillHeight + .30 * stretch * pop;
+        const heightScale = desktop ? Math.min(1.54, stillHeight + .30 * stretch * pop) :
+          stillHeight + .30 * stretch * pop;
         const sourceRow = Math.round(baseRow - (baseRow - row) / heightScale);
         const sourceCol = Math.round(center + (col - center - bend * stretch) / widthScale);
         const source = offsetAt(sourceCol, sourceRow);
@@ -186,10 +187,11 @@ function draw(now) {
 }
 
 function burst(now, first = false) {
-  const {cols, base, cellH} = scene;
-  const center = (cols - 1) / 2;
+  const {cols, base, cellW, cellH, desktop} = scene;
+  const center = scene.center / cellW - .5;
   const baseRow = base / cellH;
-  const from = tips[Math.floor(Math.random() * tips.length)] ?? {col: center, row: baseRow - 13};
+  const spreadScale = desktop ? .56 : 1;
+  const from = tips[Math.floor(Math.random() * tips.length)] ?? {col: center, row: baseRow - 13 * spreadScale};
   const count = first ? 7 : Math.floor(random(3, 8));
   const spread = Math.sign(from.col - center) || (Math.random() < .5 ? -1 : 1);
   const side = first || Math.random() < .58;
@@ -199,32 +201,34 @@ function burst(now, first = false) {
       birth: now + random(0, 48), life: random(.46, .95),
       col: tip.col + random(-1.4, 1.4),
       row: tip.row + (side ? random(0, 3) : random(-1, 1)),
-      drift: side ? spread * random(4, 13) + random(-3, 3) : random(-5, 5),
-      rise: side ? random(3, 11) : random(8, 17),
+      drift: (side ? spread * random(4, 13) + random(-3, 3) : random(-5, 5)) * spreadScale,
+      rise: (side ? random(3, 11) : random(8, 17)) * spreadScale,
       phase: random(0, Math.PI * 2),
     });
   }
   if (sparks.length > 85) sparks.splice(0, sparks.length - 85);
   if (first || Math.random() < .35) {
-    coal = {birth: now, col: Math.round(center + random(-.09, .09) * cols),
+    coal = {birth: now, col: Math.round(center + random(-.09, .09) * cols * spreadScale),
       row: Math.round(baseRow + random(1, 3))};
   }
 }
 
 function beginHold(control, event) {
   if (!scene || held) return;
-  const {width, height, cols, base, cellW, cellH} = scene;
+  const {width, height, cols, base, cellW, cellH, desktop} = scene;
+  const center = desktop ? scene.center / cellW : cols / 2;
+  const pokeWidth = desktop ? scene.scale / cellW : cols * .14;
   const box = canvas.getBoundingClientRect();
   const tap = event && box.width && box.height ? {
     col: (event.clientX - box.left) * width / box.width / cellW,
     row: (event.clientY - box.top) * height / box.height / cellH,
   } : null;
-  const nearestTip = tips.length ? Math.min(...tips.map(tip => tip.row)) : base / cellH - 13;
-  const near = tap && Math.abs(tap.col - cols / 2) < cols * .14 &&
+  const nearestTip = tips.length ? Math.min(...tips.map(tip => tip.row)) : base / cellH - (desktop ? 7 : 13);
+  const near = tap && Math.abs(tap.col - center) < pokeWidth &&
     tap.row > nearestTip - 2 && tap.row < base / cellH + 1 ? tap : null;
   const now = performance.now();
   held = {control, since: now, from: fireLevel(now), nextBurst: now + random(95, 165), near,
-    lean: near ? clamp((near.col - cols / 2) / (cols * .13), -1, 1) : 0};
+    lean: near ? clamp((near.col - center) / (desktop ? pokeWidth : cols * .13), -1, 1) : 0};
   released = null;
   burst(now, true);
 }
@@ -264,7 +268,7 @@ button.addEventListener("blur", () => {
 
 let metadata;
 try {
-  const response = await fetch(new URL("./scene.json", import.meta.url));
+  const response = await fetch(new URL("./scene.json?v=2", import.meta.url));
   if (!response.ok) throw new Error("Missing scene metadata");
   metadata = await response.json();
   glyphs = metadata.glyphs.map(([, shape]) => shape);

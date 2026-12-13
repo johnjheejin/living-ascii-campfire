@@ -19,6 +19,9 @@ class LoopTest(unittest.TestCase):
                 scene = Campfire(layout)
                 self.assertEqual(scene.cols, cols)
                 self.assertEqual(metadata["layouts"][layout]["cols"], cols)
+                self.assertEqual(metadata["layouts"][layout]["center"], scene.center)
+                self.assertEqual(metadata["layouts"][layout]["base"], scene.base)
+                self.assertEqual(metadata["layouts"][layout]["scale"], scene.scale)
                 with Image.open(root / f"{layout}.png") as image:
                     pixels = np.asarray(image)
                 for index in (0, 105, FRAMES - 1):
@@ -28,6 +31,16 @@ class LoopTest(unittest.TestCase):
                     glyph, ink = scene.grid(index)
                     np.testing.assert_array_equal(tile[:, cols:, 0], glyph)
                     np.testing.assert_array_equal(tile[:, :cols], np.where(glyph[..., None], ink, 0))
+
+    def test_desktop_flame_is_compact_and_left_of_center(self):
+        scene = Campfire("desktop")
+        for index in range(0, FRAMES, 12):
+            with self.subTest(frame=index):
+                _, flame = scene.clearing.colors(index / FRAMES)
+                rows, cols = np.where(flame < -.022)
+                self.assertLess((rows.max() - rows.min() + 1) * scene.cell_h, .23 * scene.height)
+                self.assertLess(cols.mean() * scene.cell_w, .49 * scene.width)
+                self.assertGreater((rows.max() + .5) * scene.cell_h, .70 * scene.height)
 
     def test_scene_is_periodic_without_frame_wrapping(self):
         clearing = Campfire("desktop").clearing
