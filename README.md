@@ -3,10 +3,12 @@
 An eight-second ASCII campfire loop in a moonlit pine clearing. Golden flames
 flicker over crossed birch logs and a ring of stones.
 
-| Layout | Resolution |
-| --- | --- |
-| Phone | 1290 × 2796 |
-| Desktop | 1920 × 1080 (16:9) |
+[Play the interactive campfire on GitHub Pages](https://johnjheejin.github.io/living-ascii-campfire/).
+
+| Layout | Resolution | MP4 |
+| --- | --- | --- |
+| Phone | 1290 × 2796 | [Download](media/campfire-phone.mp4?raw=1) |
+| Desktop | 1920 × 1080 (16:9) | [Download](media/campfire-desktop.mp4?raw=1) |
 
 ## Render
 
