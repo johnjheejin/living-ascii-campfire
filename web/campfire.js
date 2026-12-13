@@ -1,4 +1,4 @@
-import {clamp, ease, pressLevel, releaseLevel, tonguePop} from "./stoke.mjs";
+import {clamp, ease, flameScale, springLevel, tonguePop} from "./stoke.mjs";
 
 const button = document.querySelector("#campfire");
 const canvas = button.querySelector("canvas");
@@ -15,8 +15,9 @@ let scene, currentLayout, tips = [], glyphs, glyphIds;
 let held, released, coal;
 
 function fireLevel(now) {
-  if (held) return pressLevel(held.from, now - held.since);
-  return released ? releaseLevel(released.from, now - released.since) : 0;
+  const transition = held ?? released;
+  return transition ? springLevel(transition.from, held ? 1 : 0, now - transition.since) :
+    {level: 0, velocity: 0};
 }
 
 async function readSheet(layout) {
@@ -82,7 +83,8 @@ function draw(now) {
   const {width, height, cols, rows, cellW, cellH, base, pixels, stride} = scene;
   const frame = motion.matches ? 0 : Math.floor((now - start) * metadata.fps / 1000) % metadata.frames;
   const tile = Math.floor(frame / metadata.tiles) * rows * stride + (frame % metadata.tiles) * cols * 8;
-  const flare = fireLevel(now);
+  const spring = fireLevel(now);
+  const flare = Math.max(0, spring.level);
   if (held && now >= held.nextBurst) {
     burst(now);
     held.nextBurst = now + random(105, 260);
@@ -93,8 +95,9 @@ function draw(now) {
   const radiusCols = radius / cellW;
   const flameRows = radius * 1.72 / cellH;
   const stretch = motion.matches ? 0 : flare;
-  const widthScale = 1 + .25 * stretch;
-  const stillHeight = 1 + .23 * stretch;
+  const {width: widthScale, height: stillHeight} = motion.matches ?
+    {width: 1, height: 1} : flameScale(spring);
+  const deform = widthScale !== 1 || stillHeight !== 1;
   const pops = stretch && held ? [0, 1, 2].map(i => tonguePop(now, i)) : released?.pops ?? [0, 0, 0];
   const sway = (held ?? released)?.lean ?? 0;
   const bg = ctx.createRadialGradient(width / 2, base - radius * .28, 0, width / 2, base - radius * .28, radius * 1.6);
@@ -115,7 +118,8 @@ function draw(now) {
       const originalFlame = isFire(col, row, offset);
       let fire = originalFlame;
       const lateral = (col - center) / radiusCols;
-      if (stretch && reach > 0 && reach < 1 + .53 * stretch && Math.abs(lateral) < 1.55) {
+      if (deform && reach > 0 && reach < Math.max(1, stillHeight + .30 * stretch) &&
+          Math.abs(lateral) < Math.max(1, widthScale) + .12) {
         const side = ease(.13, .66, Math.abs(lateral));
         const pop = pops[1] * (1 - side) + pops[lateral < 0 ? 0 : 2] * side;
         const heightScale = stillHeight + .30 * stretch * pop;
@@ -228,7 +232,9 @@ function beginHold(control, event) {
 function endHold(control, cancelled = false) {
   if (!held || (control != null && control !== held.control)) return;
   const now = performance.now();
-  released = {since: now, from: Math.max(cancelled ? 0 : .33, fireLevel(now)), lean: held.lean,
+  const current = fireLevel(now);
+  const from = !cancelled && current.level < .33 ? {level: .33, velocity: 0} : current;
+  released = {since: now, from, lean: held.lean,
     pops: [0, 1, 2].map(i => tonguePop(now, i))};
   held = null;
 }
